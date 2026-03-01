@@ -10,6 +10,41 @@ INCLUDE(${CMAKE_CURRENT_SOURCE_DIR}/CMake/PlusAppMacros.cmake)
 FIND_PACKAGE(PlusLib REQUIRED NO_MODULE)
 INCLUDE(${PlusLib_USE_FILE})
 
+# VTK was built with Python support; libvtkWrappingPythonCore3.11 has
+# intentionally unresolved Python symbols that executables must supply.
+# vtkAddon (Python-enabled) links libvtkWrappingPythonCore3.11 as a raw
+# library (vtkAddonConfig.cmake creates no cmake target), so VTK's
+# generator-expression-based Python auto-link does not fire.  Find Python3
+# explicitly and set CMAKE_EXE_LINKER_FLAGS so all executables satisfy the
+# Python symbols at link time.
+FIND_PACKAGE(Python3 REQUIRED COMPONENTS Interpreter Development)
+IF(Python3_FOUND)
+  # Link the full library path from FindPython3 -- never hardcode the
+  # X.Y in the library name (it broke when Guix's default python moved
+  # from 3.11 to 3.12).
+  SET(CMAKE_EXE_LINKER_FLAGS
+    "${CMAKE_EXE_LINKER_FLAGS} ${Python3_LIBRARIES}")
+ENDIF()
+
+# PlusConfigure.h (installed with PlusLib) includes vtkIGSIOAccurateTimer.h
+# from IGSIO.  PlusLibTargets.cmake does not propagate IGSIO include dirs
+# through INTERFACE_INCLUDE_DIRECTORIES, so we must add them explicitly.
+FIND_PACKAGE(IGSIO REQUIRED NO_MODULE)
+INCLUDE_DIRECTORIES(${VTKIGSIOCOMMON_INCLUDE_DIRS})
+
+# igsioVideoFrame.h (installed by IGSIO) includes vtkStreamingVolumeFrame.h
+# from vtkAddon.  IGSIO's cmake config does not propagate the vtkAddon
+# include directory, so we must find vtkAddon explicitly.
+FIND_PACKAGE(vtkAddon REQUIRED NO_MODULE)
+INCLUDE_DIRECTORIES(${vtkAddon_INCLUDE_DIRS})
+
+# libvtkPlusCalibration.so embeds ITK IO factory registration calls (including
+# slicer_itk::ScancoImageIOFactoryRegister__Private) but does not link the
+# corresponding IO module itself — the final executable must resolve them.
+# UseITK.cmake does not call link_libraries globally in ITK 5.x, so add all
+# ITK libraries explicitly to every executable in this project.
+LINK_LIBRARIES(${ITK_LIBRARIES})
+
 IF(VTK_VERSION VERSION_LESS 8.9.0)
   SET(PLUSAPP_VTK_PREFIX vtk)
 ELSE()
@@ -170,7 +205,12 @@ ELSE()
   SET(TEST_EXECUTABLE_OUTPUT_PATH "${PLUS_EXECUTABLE_OUTPUT_PATH}")
 ENDIF()
 
-SET(CMAKE_INSTALL_PREFIX ${CMAKE_CURRENT_BINARY_DIR}/Install)
+# PlusApp's default is to install into the build tree for standalone packaging.
+# Respect an explicitly provided CMAKE_INSTALL_PREFIX (e.g., from Guix).
+IF(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
+  SET(CMAKE_INSTALL_PREFIX ${CMAKE_CURRENT_BINARY_DIR}/Install CACHE PATH
+    "Install path for PlusApp" FORCE)
+ENDIF()
 SET(INSTALL_DESTINATION_DIR "PlusApp_v${PLUSAPP_VERSION_MAJOR}.${PLUSAPP_VERSION_MINOR}.${PLUSAPP_VERSION_PATCH}")
 
 OPTION(PLUSAPP_BUILD_DiagnosticTools "Build the DiagnosticTools" ON)
@@ -200,9 +240,39 @@ MACRO(GENERATE_HELP_DOC TARGET_NAME)
 ENDMACRO()
 
 # --------------------------------------------------------------------------
+# Install directory defaults
+# (normally set inside CPackConfig.cmake; define here so that
+#  InstallFiles.cmake works even when packaging is disabled)
+# --------------------------------------------------------------------------
+IF(NOT PLUSAPP_INSTALL_BIN_DIR)
+  SET(PLUSAPP_INSTALL_BIN_DIR "bin")
+ENDIF()
+IF(NOT PLUSAPP_INSTALL_LIB_DIR)
+  SET(PLUSAPP_INSTALL_LIB_DIR "lib")
+ENDIF()
+IF(NOT PLUSAPP_INSTALL_DATA_DIR)
+  SET(PLUSAPP_INSTALL_DATA_DIR "share/PlusApp-${PlusLib_VERSION_MAJOR}.${PlusLib_VERSION_MINOR}")
+ENDIF()
+IF(NOT PLUSAPP_INSTALL_CONFIG_DIR)
+  SET(PLUSAPP_INSTALL_CONFIG_DIR "share/PlusApp-${PlusLib_VERSION_MAJOR}.${PlusLib_VERSION_MINOR}/config")
+ENDIF()
+IF(NOT PLUSAPP_INSTALL_SCRIPTS_DIR)
+  SET(PLUSAPP_INSTALL_SCRIPTS_DIR "share/PlusApp-${PlusLib_VERSION_MAJOR}.${PlusLib_VERSION_MINOR}/scripts")
+ENDIF()
+IF(NOT PLUSAPP_INSTALL_INCLUDE_DIR)
+  SET(PLUSAPP_INSTALL_INCLUDE_DIR "include")
+ENDIF()
+IF(NOT PLUSAPP_INSTALL_DOCUMENTATION_DIR)
+  SET(PLUSAPP_INSTALL_DOCUMENTATION_DIR "share/doc/PlusApp-${PlusLib_VERSION_MAJOR}.${PlusLib_VERSION_MINOR}")
+ENDIF()
+
+# --------------------------------------------------------------------------
 # Packaging
 # --------------------------------------------------------------------------
-INCLUDE (${CMAKE_CURRENT_SOURCE_DIR}/CPackConfig.cmake)
+OPTION(PLUSAPP_BUILD_PACKAGING "Generate CPack packaging rules" OFF)
+IF(PLUSAPP_BUILD_PACKAGING)
+  INCLUDE (${CMAKE_CURRENT_SOURCE_DIR}/CPackConfig.cmake)
+ENDIF()
 
 # --------------------------------------------------------------------------
 # Qt
@@ -340,11 +410,21 @@ CONFIGURE_FILE(
     @ONLY
   )
 
-# Generate default application configuration file for the install
-SET(PLUSCONFIG_DEVICESET_CONFIG_DIR "../config")
-SET(PLUSCONFIG_IMAGE_DIR "../data")
-SET(PLUSCONFIG_MODEL_DIR "../config")
-SET(PLUSCONFIG_SCRIPTS_DIR "../scripts")
+# Generate default application configuration file for the install.
+# Allow the build system to override paths via -D flags (e.g. from Guix) by
+# only applying the relative defaults when the variable is not already set.
+IF(NOT PLUSCONFIG_DEVICESET_CONFIG_DIR)
+  SET(PLUSCONFIG_DEVICESET_CONFIG_DIR "../config")
+ENDIF()
+IF(NOT PLUSCONFIG_IMAGE_DIR)
+  SET(PLUSCONFIG_IMAGE_DIR "../data")
+ENDIF()
+IF(NOT PLUSCONFIG_MODEL_DIR)
+  SET(PLUSCONFIG_MODEL_DIR "../config")
+ENDIF()
+IF(NOT PLUSCONFIG_SCRIPTS_DIR)
+  SET(PLUSCONFIG_SCRIPTS_DIR "../scripts")
+ENDIF()
 
 CONFIGURE_FILE(
   ${CMAKE_CURRENT_SOURCE_DIR}/PlusConfig.xml.in

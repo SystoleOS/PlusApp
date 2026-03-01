@@ -330,10 +330,14 @@ IF(WIN32)
     COMPONENT Scripts
    )
 ELSEIF(UNIX AND NOT APPLE)
-  INSTALL(FILES ${QT_ROOT_DIR}/plugins/platforms/libqxcb${CMAKE_SHARED_LIBRARY_SUFFIX}
-    DESTINATION ${PLUSAPP_INSTALL_BIN_DIR}/platforms
-    COMPONENT RuntimeLibraries
-    )
+  # Guard against non-standard Qt plugin layouts (e.g. Guix stores plugins
+  # under lib/qt5/plugins/ rather than plugins/).
+  IF(EXISTS "${QT_ROOT_DIR}/plugins/platforms/libqxcb${CMAKE_SHARED_LIBRARY_SUFFIX}")
+    INSTALL(FILES ${QT_ROOT_DIR}/plugins/platforms/libqxcb${CMAKE_SHARED_LIBRARY_SUFFIX}
+      DESTINATION ${PLUSAPP_INSTALL_BIN_DIR}/platforms
+      COMPONENT RuntimeLibraries
+      )
+  ENDIF()
 ENDIF()
 
 IF(PLUSAPP_INSTALL_CONFIG_DIR)
